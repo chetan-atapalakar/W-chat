@@ -50,6 +50,25 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
+      - name: Write local.properties from repository secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_SENDER_ID: ${{ secrets.FIREBASE_SENDER_ID }}
+        shell: bash
+        run: |
+          {
+            printf 'SUPABASE_URL=%s\\n' "$SUPABASE_URL"
+            printf 'SUPABASE_PUBLISHABLE_KEY=%s\\n' "$SUPABASE_PUBLISHABLE_KEY"
+            printf 'FIREBASE_API_KEY=%s\\n' "$FIREBASE_API_KEY"
+            printf 'FIREBASE_APP_ID=%s\\n' "$FIREBASE_APP_ID"
+            printf 'FIREBASE_PROJECT_ID=%s\\n' "$FIREBASE_PROJECT_ID"
+            printf 'FIREBASE_SENDER_ID=%s\\n' "$FIREBASE_SENDER_ID"
+          } > local.properties
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
