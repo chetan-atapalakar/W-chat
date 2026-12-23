@@ -74,10 +74,10 @@ fun ProfileScreen(
                 notice = null
                 try {
                     val mimeType = context.contentResolver.getType(uri)
-                        ?: error("The selected file type could not be identified.")
+                        ?: throw IllegalStateException("The selected file type could not be identified.")
                     val imageBytes = withContext(Dispatchers.IO) {
                         val input = context.contentResolver.openInputStream(uri)
-                            ?: error("Unable to open the selected image.")
+                            ?: throw IllegalStateException("Unable to open the selected image.")
                         input.use { stream ->
                             val output = ByteArrayOutputStream()
                             val buffer = ByteArray(8 * 1024)
