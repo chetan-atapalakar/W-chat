@@ -55,24 +55,27 @@ fun HomeScreen(
     var showGroupCreation by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
 
-    suspend fun refreshInbox() {
+    suspend fun refreshInbox(): List<ConversationSummary> {
         refreshing = true
         error = null
+        var loadedConversations: List<ConversationSummary> = emptyList()
         try {
-            conversations = repository.loadInbox()
+            loadedConversations = repository.loadInbox()
+            conversations = loadedConversations
         } catch (exception: Exception) {
             error = exception.message ?: "Unable to load conversations."
         } finally {
             loading = false
             refreshing = false
         }
+        return loadedConversations
     }
 
     LaunchedEffect(repository, notificationConversationId) {
-        refreshInbox()
+        val refreshedConversations = refreshInbox()
         val requestedConversationId = notificationConversationId
         if (requestedConversationId != null) {
-            val target = conversations.firstOrNull {
+            val target = refreshedConversations.firstOrNull {
                 it.conversationId == requestedConversationId
             }
             if (target != null) {
