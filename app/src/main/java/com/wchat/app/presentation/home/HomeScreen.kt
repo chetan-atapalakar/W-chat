@@ -2,7 +2,17 @@ package com.wchat.app.presentation.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import android.content.Context
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.wchat.app.data.messaging.ChatRepository
 import com.wchat.app.data.messaging.ConversationSummary
 import com.wchat.app.data.messaging.MessageRecord
+import com.wchat.app.data.messaging.MediaAttachmentPreview
 import com.wchat.app.data.messaging.ProfileResult
 import com.wchat.app.presentation.profile.ProfileScreen
 import io.github.jan.supabase.SupabaseClient
@@ -603,6 +614,51 @@ private fun GroupCreationDialog(
     )
 }
 
+private const val MAX_CHAT_MEDIA_BYTES = 50 * 1024 * 1024
+
+private suspend fun readSelectedMedia(
+    context: Context,
+    uri: Uri,
+    expectedType: String
+): Pair<ByteArray, String> {
+    val mimeType = context.contentResolver.getType(uri)
+        ?.substringBefore(";")
+        ?.lowercase()
+        ?: throw IllegalArgumentException("The selected file type could not be identified.")
+
+    val supported = if (expectedType == "image") {
+        setOf("image/jpeg", "image/png", "image/webp", "image/gif")
+    } else {
+        setOf("video/mp4", "video/webm")
+    }
+    require(mimeType in supported) {
+        if (expectedType == "image") "Choose a JPG, PNG, WebP or GIF image."
+        else "Choose an MP4 or WebM video."
+    }
+
+    val input = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Unable to open the selected media.")
+    val bytes = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        input.use { stream ->
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= MAX_CHAT_MEDIA_BYTES) {
+                    "Choose media smaller than 50 MB."
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+    }
+    require(bytes.isNotEmpty()) { "The selected file is empty." }
+    return bytes to mimeType
+}
+
 @Composable
 private fun ChatConversationScreen(
     repository: ChatRepository,
@@ -610,12 +666,17 @@ private fun ChatConversationScreen(
     currentUserId: String,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var messages by remember(conversation.conversationId) {
         mutableStateOf<List<MessageRecord>>(emptyList())
+    }
+    var mediaByMessage by remember(conversation.conversationId) {
+        mutableStateOf<Map<String, MediaAttachmentPreview>>(emptyMap())
     }
     var draft by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -623,6 +684,52 @@ private fun ChatConversationScreen(
         conversation.title ?: "Group"
     } else {
         conversation.otherDisplayName ?: conversation.otherUsername ?: "Conversation"
+    }
+
+    suspend fun refreshMediaPreviews() {
+        val records = repository.loadConversationAttachments(conversation.conversationId)
+        val previews = linkedMapOf<String, MediaAttachmentPreview>()
+        records.forEach { attachment ->
+            val url = repository.createMediaSignedUrl(attachment.storagePath)
+            previews[attachment.messageId] = MediaAttachmentPreview(
+                storagePath = attachment.storagePath,
+                mimeType = attachment.mimeType,
+                sizeBytes = attachment.sizeBytes,
+                signedUrl = url
+            )
+        }
+        mediaByMessage = previews
+    }
+
+    suspend fun sendPickedMedia(uri: Uri, expectedType: String) {
+        uploading = true
+        error = null
+        try {
+            val (bytes, mimeType) = readSelectedMedia(context, uri, expectedType)
+            repository.sendMediaMessage(
+                conversationId = conversation.conversationId,
+                messageType = expectedType,
+                bytes = bytes,
+                mimeType = mimeType,
+                caption = draft
+            )
+            draft = ""
+        } catch (exception: Exception) {
+            error = exception.message ?: "Media could not be sent."
+        } finally {
+            uploading = false
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) scope.launch { sendPickedMedia(uri, "image") }
+    }
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) scope.launch { sendPickedMedia(uri, "video") }
     }
 
     LaunchedEffect(conversation.conversationId) {
@@ -633,6 +740,9 @@ private fun ChatConversationScreen(
                     .sortedWith(compareBy<MessageRecord> { it.createdAt }.thenBy { it.id })
                 loading = false
                 error = null
+                runCatching { refreshMediaPreviews() }.onFailure {
+                    error = it.message ?: "Unable to load media previews."
+                }
             }
         } catch (exception: Exception) {
             error = exception.message ?: "Unable to connect to this conversation."
@@ -674,7 +784,7 @@ private fun ChatConversationScreen(
         error?.let {
             Text(
                 it,
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 color = MaterialTheme.colorScheme.error
             )
         }
@@ -698,7 +808,11 @@ private fun ChatConversationScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(messages, key = { it.id }) { message ->
-                    MessageBubble(message = message, isMine = message.senderId == currentUserId)
+                    MessageBubble(
+                        message = message,
+                        media = mediaByMessage[message.id],
+                        isMine = message.senderId == currentUserId
+                    )
                 }
             }
         }
@@ -706,7 +820,34 @@ private fun ChatConversationScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                enabled = !sending && !uploading,
+                onClick = { imagePicker.launch("image/*") }
+            ) { Text("Photo") }
+            OutlinedButton(
+                enabled = !sending && !uploading,
+                onClick = { videoPicker.launch("video/*") }
+            ) { Text("Video") }
+            if (uploading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp).align(Alignment.CenterVertically),
+                    strokeWidth = 2.dp
+                )
+                Text(
+                    "Uploading…",
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -714,12 +855,12 @@ private fun ChatConversationScreen(
                 value = draft,
                 onValueChange = { draft = it; error = null },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message") },
+                placeholder = { Text("Message or media caption") },
                 maxLines = 4,
-                enabled = !sending
+                enabled = !sending && !uploading
             )
             Button(
-                enabled = draft.isNotBlank() && !sending,
+                enabled = draft.isNotBlank() && !sending && !uploading,
                 onClick = {
                     val textToSend = draft.trim()
                     if (textToSend.isNotEmpty()) {
@@ -754,10 +895,14 @@ private fun ChatConversationScreen(
 }
 
 @Composable
-private fun MessageBubble(message: MessageRecord, isMine: Boolean) {
+private fun MessageBubble(
+    message: MessageRecord,
+    media: MediaAttachmentPreview?,
+    isMine: Boolean
+) {
     val label = when (message.messageType) {
-        "image" -> "Image attachment"
-        "video" -> "Video attachment"
+        "image" -> "Image"
+        "video" -> "Video"
         else -> message.body.orEmpty()
     }
     Row(
@@ -775,11 +920,59 @@ private fun MessageBubble(message: MessageRecord, isMine: Boolean) {
             color = if (isMine) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceVariant
         ) {
-            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when (message.messageType) {
+                    "image" -> {
+                        if (media != null) {
+                            AsyncImage(
+                                model = media.signedUrl,
+                                contentDescription = "Shared image",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            Text("Image is loading…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    "video" -> {
+                        if (media != null) {
+                            AndroidView(
+                                factory = { context ->
+                                    VideoView(context).apply {
+                                        val controller = MediaController(context)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setVideoURI(Uri.parse(media.signedUrl))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp),
+                                update = { view ->
+                                    if (view.tag != media.signedUrl) {
+                                        view.tag = media.signedUrl
+                                        view.setVideoURI(Uri.parse(media.signedUrl))
+                                    }
+                                }
+                            )
+                        } else {
+                            Text("Video is loading…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (message.body?.isNotBlank() == true) {
+                    Text(message.body, style = MaterialTheme.typography.bodyLarge)
+                } else if (message.messageType == "text") {
+                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                }
                 Text(
                     message.createdAt.substringAfter("T").take(5),
-                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                    modifier = Modifier.align(Alignment.End),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
