@@ -94,7 +94,17 @@ fun AuthScreen(
                                     // Navigation is driven by Supabase sessionStatus in MainActivity.
                                 }
                             } catch (exception: Exception) {
-                                error = exception.message ?: "Unable to complete the request."
+                                val details = exception.message.orEmpty()
+                                val normalized = details.lowercase()
+                                error = when {
+                                    "over_email_send_rate_limit" in normalized ||
+                                        "email rate limit exceeded" in normalized ->
+                                        "Supabase has reached its built-in email limit (2 emails per hour for the whole project). Please wait for the limit to reset before trying again. For regular sign-ups, configure custom SMTP in Supabase."
+                                    "email_address_not_authorized" in normalized ->
+                                        "Supabase's built-in email service only sends to project team members. Configure custom SMTP to send confirmation emails to other addresses."
+                                    else -> details.takeIf { it.isNotBlank() }
+                                        ?: "Unable to complete the request. Please try again."
+                                }
                             } finally {
                                 busy = false
                             }
