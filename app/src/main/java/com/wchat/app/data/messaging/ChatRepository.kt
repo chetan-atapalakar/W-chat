@@ -54,6 +54,16 @@ data class MessageRecord(
 )
 
 @Serializable
+data class MessageReceiptRecord(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("message_id") val messageId: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("delivered_at") val deliveredAt: String? = null,
+    @SerialName("read_at") val readAt: String? = null
+)
+
+@Serializable
 data class MediaAttachmentRecord(
     @SerialName("message_id") val messageId: String,
     @SerialName("storage_path") val storagePath: String,
@@ -114,6 +124,11 @@ private data class CreateMediaMessageParams(
 
 @Serializable
 private data class ConversationAttachmentsParams(
+    @SerialName("p_conversation_id") val conversationId: String
+)
+
+@Serializable
+private data class ConversationReceiptParams(
     @SerialName("p_conversation_id") val conversationId: String
 )
 
@@ -243,6 +258,27 @@ class ChatRepository(private val client: SupabaseClient) {
         client.from("messages").selectAsFlow(MessageRecord::id) {
             eq("conversation_id", conversationId)
         }
+
+
+    @OptIn(SupabaseExperimental::class)
+    fun observeMessageReceipts(conversationId: String): Flow<List<MessageReceiptRecord>> =
+        client.from("message_receipts").selectAsFlow(MessageReceiptRecord::id) {
+            eq("conversation_id", conversationId)
+        }
+
+    suspend fun markConversationDelivered(conversationId: String) {
+        client.postgrest.rpc(
+            "mark_conversation_delivered",
+            ConversationReceiptParams(conversationId)
+        )
+    }
+
+    suspend fun markConversationRead(conversationId: String) {
+        client.postgrest.rpc(
+            "mark_conversation_read",
+            ConversationReceiptParams(conversationId)
+        )
+    }
 
     suspend fun sendTextMessage(conversationId: String, body: String) {
         val senderId = currentUserId() ?: error("Your session has expired. Sign in again.")
