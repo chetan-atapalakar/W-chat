@@ -214,11 +214,11 @@ fun ProfileScreen(
                 )
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it.take(24).lowercase(); notice = null },
+                    onValueChange = { username = it.take(32).lowercase(); notice = null },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Username") },
                     prefix = { Text("@") },
-                    supportingText = { Text("3–24 characters: a–z, 0–9 and underscore") },
+                    supportingText = { Text("3–32 characters: a–z, 0–9 and underscore") },
                     singleLine = true,
                     enabled = !saving && !uploading
                 )
