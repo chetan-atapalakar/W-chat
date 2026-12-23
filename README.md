@@ -9,12 +9,13 @@ W Chat is a minimal native Android messaging application built with Kotlin and J
 - Session restoration before selecting the authenticated screen.
 - Database-backed user search by username.
 - Database-backed direct conversation creation.
+- Database-backed group creation with username search and multi-member selection.
 - Persistent text messages and live message updates through Supabase Realtime.
 - PostgreSQL migrations for profiles, conversations, groups, memberships, messages, receipts, attachments, and user blocks.
 - Row Level Security policies and private media bucket policies.
 - GitHub Actions Android build workflow.
 
-The first messaging slice supports real one-to-one text conversations. Group-management UI, image/video uploads, offline outbox, read/delivered indicators, push notifications, and profile editing remain subsequent milestones.
+The current messaging slice supports real one-to-one and group text conversations. Group participant administration, image/video uploads, offline outbox, read/delivered indicators, push notifications, and profile editing remain subsequent milestones.
 
 ## Requirements
 
