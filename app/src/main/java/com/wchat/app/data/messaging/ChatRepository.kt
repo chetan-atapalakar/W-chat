@@ -109,8 +109,8 @@ class ChatRepository(private val client: SupabaseClient) {
         val cleanUsername = username.trim().removePrefix("@").lowercase()
         val cleanAbout = about.trim()
         require(cleanName.length in 1..40) { "Display name must be 1–40 characters." }
-        require(Regex("^[a-z0-9_]{3,24}$").matches(cleanUsername)) {
-            "Username must be 3–24 characters using a–z, 0–9 or underscore."
+        require(Regex("^[a-z0-9_]{3,32}$").matches(cleanUsername)) {
+            "Username must be 3–32 characters using a–z, 0–9 or underscore."
         }
         require(cleanAbout.length <= 160) { "About must be 160 characters or fewer." }
 
@@ -126,17 +126,22 @@ class ChatRepository(private val client: SupabaseClient) {
         require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
             "Choose an image up to 5 MB."
         }
-        val extension = when (mimeType.lowercase()) {
-            "image/jpeg", "image/jpg" -> "jpg"
-            "image/png" -> "png"
-            "image/webp" -> "webp"
+        val normalizedMimeType = when (mimeType.lowercase()) {
+            "image/jpeg", "image/jpg" -> "image/jpeg"
+            "image/png" -> "image/png"
+            "image/webp" -> "image/webp"
             else -> error("Choose a JPG, PNG or WebP image.")
+        }
+        val extension = when (normalizedMimeType) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            else -> "webp"
         }
         val path = "$userId/${java.util.UUID.randomUUID()}.$extension"
         val bucket = client.storage.from("profile-avatars")
         bucket.upload(path, bytes) {
             upsert = false
-            contentType = ContentType.parse(mimeType)
+            contentType = ContentType.parse(normalizedMimeType)
         }
         client.from("profiles").update(ProfileAvatarUpdate(path)) {
             filter { eq("id", userId) }
