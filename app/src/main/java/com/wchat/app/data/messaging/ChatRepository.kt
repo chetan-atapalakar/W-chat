@@ -132,6 +132,11 @@ private data class ConversationReceiptParams(
     @SerialName("p_conversation_id") val conversationId: String
 )
 
+@Serializable
+private data class DevicePushTokenParams(
+    @SerialName("p_token") val token: String
+)
+
 class ChatRepository(private val client: SupabaseClient) {
 
     fun currentUserId(): String? =
@@ -277,6 +282,22 @@ class ChatRepository(private val client: SupabaseClient) {
         client.postgrest.rpc(
             "mark_conversation_read",
             ConversationReceiptParams(conversationId)
+        )
+    }
+
+    suspend fun registerPushToken(token: String) {
+        require(token.length in 20..4096) { "Invalid push token." }
+        client.postgrest.rpc(
+            "register_device_push_token",
+            DevicePushTokenParams(token)
+        )
+    }
+
+    suspend fun unregisterPushToken(token: String) {
+        if (token.isBlank()) return
+        client.postgrest.rpc(
+            "unregister_device_push_token",
+            DevicePushTokenParams(token)
         )
     }
 

@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.first
 fun HomeScreen(
     supabase: SupabaseClient,
     currentUserId: String,
+    notificationConversationId: String?,
+    onNotificationConversationOpened: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val repository = remember(supabase) { ChatRepository(supabase) }
@@ -63,6 +65,22 @@ fun HomeScreen(
         } finally {
             loading = false
             refreshing = false
+        }
+    }
+
+    LaunchedEffect(repository, notificationConversationId) {
+        refreshInbox()
+        val requestedConversationId = notificationConversationId
+        if (requestedConversationId != null) {
+            val target = conversations.firstOrNull {
+                it.conversationId == requestedConversationId
+            }
+            if (target != null) {
+                selectedConversation = target
+            } else {
+                error = "This notification's conversation is no longer available."
+            }
+            onNotificationConversationOpened()
         }
     }
 
@@ -230,9 +248,6 @@ fun HomeScreen(
         )
     }
 
-    LaunchedEffect(repository) {
-        refreshInbox()
-    }
 }
 
 @Composable
