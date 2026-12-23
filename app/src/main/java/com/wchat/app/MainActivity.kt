@@ -33,15 +33,19 @@ import com.wchat.app.presentation.home.HomeScreen
 import com.wchat.app.presentation.setup.SetupRequiredScreen
 import com.wchat.app.ui.theme.WChatTheme
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.handleDeeplinks
+import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val supabase by lazy { SupabaseClientProvider.create() }
     private var pendingNotificationConversationId by mutableStateOf<String?>(null)
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supabase.handleDeeplinks(intent)
         pendingNotificationConversationId =
             intent?.getStringExtra(WChatFirebaseMessagingService.EXTRA_CONVERSATION_ID)
         notificationPermissionLauncher = registerForActivityResult(
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
             WChatTheme {
                 if (BuildConfig.SUPABASE_CONFIGURED) {
                     WChatRoot(
+                        supabase = supabase,
                         notificationConversationId = pendingNotificationConversationId,
                         onNotificationConversationOpened = {
                             pendingNotificationConversationId = null
@@ -72,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        supabase.handleDeeplinks(intent)
         pendingNotificationConversationId =
             intent.getStringExtra(WChatFirebaseMessagingService.EXTRA_CONVERSATION_ID)
     }
@@ -79,11 +85,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun WChatRoot(
+    supabase: SupabaseClient,
     notificationConversationId: String?,
     onNotificationConversationOpened: () -> Unit,
     onRequestNotificationPermission: () -> Unit
 ) {
-    val supabase = remember { SupabaseClientProvider.create() }
     val authRepository = remember(supabase) { AuthRepository(supabase) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
