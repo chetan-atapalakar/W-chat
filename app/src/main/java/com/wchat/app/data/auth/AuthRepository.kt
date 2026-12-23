@@ -13,10 +13,14 @@ class AuthRepository(private val client: SupabaseClient) {
     }
 
     suspend fun signUp(email: String, password: String) {
-        client.auth.signUpWith(Email) {
+        client.auth.signUpWith(Email, redirectUrl = AUTH_REDIRECT_URL) {
             this.email = email
             this.password = password
         }
+    }
+
+    companion object {
+        const val AUTH_REDIRECT_URL = "wchat://auth-callback"
     }
 
     suspend fun signOut() {
