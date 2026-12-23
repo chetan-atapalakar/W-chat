@@ -53,6 +53,11 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+    // Hold lifecycle-runtime-compose on the API-36-compatible line; 2.11.0
+    // requires AGP 9.1 / compileSdk 37 and is not compatible with this toolchain.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose") {
+        version { strictly("2.9.4") }
+    }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
