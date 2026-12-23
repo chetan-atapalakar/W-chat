@@ -9,6 +9,8 @@ import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.realtime.selectAsFlow
+import io.github.jan.supabase.storage.storage
+import io.ktor.http.ContentType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -34,7 +36,8 @@ data class ProfileResult(
     val id: String,
     val username: String,
     @SerialName("display_name") val displayName: String,
-    @SerialName("avatar_path") val avatarPath: String? = null
+    @SerialName("avatar_path") val avatarPath: String? = null,
+    val about: String = ""
 )
 
 @Serializable
@@ -47,6 +50,19 @@ data class MessageRecord(
     @SerialName("created_at") val createdAt: String,
     @SerialName("edited_at") val editedAt: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null
+)
+
+
+@Serializable
+private data class ProfileUpdate(
+    @SerialName("display_name") val displayName: String,
+    val username: String,
+    val about: String
+)
+
+@Serializable
+private data class ProfileAvatarUpdate(
+    @SerialName("avatar_path") val avatarPath: String
 )
 
 @Serializable
@@ -76,6 +92,62 @@ class ChatRepository(private val client: SupabaseClient) {
 
     suspend fun loadInbox(): List<ConversationSummary> =
         client.postgrest.rpc("list_my_conversations").decodeList<ConversationSummary>()
+
+    suspend fun loadMyProfile(): ProfileResult {
+        val userId = currentUserId() ?: error("Your session has expired. Sign in again.")
+        return client.from("profiles").select(
+            columns = Columns.list("id", "username", "display_name", "avatar_path", "about")
+        ) {
+            filter { eq("id", userId) }
+        }.decodeList<ProfileResult>().firstOrNull()
+            ?: error("Your profile could not be found.")
+    }
+
+    suspend fun updateMyProfile(displayName: String, username: String, about: String) {
+        val userId = currentUserId() ?: error("Your session has expired. Sign in again.")
+        val cleanName = displayName.trim()
+        val cleanUsername = username.trim().removePrefix("@").lowercase()
+        val cleanAbout = about.trim()
+        require(cleanName.length in 1..40) { "Display name must be 1–40 characters." }
+        require(Regex("^[a-z0-9_]{3,24}$").matches(cleanUsername)) {
+            "Username must be 3–24 characters using a–z, 0–9 or underscore."
+        }
+        require(cleanAbout.length <= 160) { "About must be 160 characters or fewer." }
+
+        client.from("profiles").update(
+            ProfileUpdate(cleanName, cleanUsername, cleanAbout)
+        ) {
+            filter { eq("id", userId) }
+        }
+    }
+
+    suspend fun uploadProfileAvatar(bytes: ByteArray, mimeType: String): String {
+        val userId = currentUserId() ?: error("Your session has expired. Sign in again.")
+        require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
+            "Choose an image up to 5 MB."
+        }
+        val extension = when (mimeType.lowercase()) {
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> error("Choose a JPG, PNG or WebP image.")
+        }
+        val path = "$userId/${java.util.UUID.randomUUID()}.$extension"
+        val bucket = client.storage.from("profile-avatars")
+        bucket.upload(path, bytes) {
+            upsert = false
+            contentType = ContentType.parse(mimeType)
+        }
+        client.from("profiles").update(ProfileAvatarUpdate(path)) {
+            filter { eq("id", userId) }
+        }
+        return bucket.publicUrl(path)
+    }
+
+    fun publicAvatarUrl(path: String?): String? =
+        path?.takeIf { it.isNotBlank() }?.let {
+            client.storage.from("profile-avatars").publicUrl(it)
+        }
 
     suspend fun searchUsers(query: String): List<ProfileResult> {
         val currentId = currentUserId() ?: error("Your session has expired. Sign in again.")
