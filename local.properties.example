@@ -1,0 +1,4 @@
+# Copy to local.properties and enter your own Supabase project values.
+# Never commit local.properties or a service-role/secret key.
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_REPLACE_ME
