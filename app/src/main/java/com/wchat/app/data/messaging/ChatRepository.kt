@@ -63,6 +63,12 @@ private data class DirectConversationParams(
     @SerialName("p_other_user_id") val otherUserId: String
 )
 
+@Serializable
+private data class CreateGroupParams(
+    @SerialName("p_title") val title: String,
+    @SerialName("p_member_ids") val memberIds: List<String>
+)
+
 class ChatRepository(private val client: SupabaseClient) {
 
     fun currentUserId(): String? =
@@ -92,6 +98,18 @@ class ChatRepository(private val client: SupabaseClient) {
             "create_direct_conversation",
             DirectConversationParams(otherUserId)
         ).decodeAs<String>()
+
+    suspend fun createGroup(title: String, memberIds: List<String>): String {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty() && cleanTitle.length <= 80) {
+            "Group name must be between 1 and 80 characters."
+        }
+        require(memberIds.isNotEmpty()) { "Choose at least one member." }
+        return client.postgrest.rpc(
+            "create_group",
+            CreateGroupParams(cleanTitle, memberIds.distinct())
+        ).decodeAs<String>()
+    }
 
     suspend fun loadMessages(conversationId: String): List<MessageRecord> =
         client.from("messages").select(
