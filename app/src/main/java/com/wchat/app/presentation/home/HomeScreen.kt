@@ -27,12 +27,14 @@ import androidx.compose.ui.unit.dp
 import com.wchat.app.data.messaging.ChatRepository
 import com.wchat.app.data.messaging.ConversationSummary
 import com.wchat.app.data.messaging.MessageRecord
+import com.wchat.app.data.messaging.MessageReceiptRecord
 import com.wchat.app.data.messaging.MediaAttachmentPreview
 import com.wchat.app.data.messaging.ProfileResult
 import com.wchat.app.presentation.profile.ProfileScreen
 import io.github.jan.supabase.SupabaseClient
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun HomeScreen(
@@ -671,6 +673,9 @@ private fun ChatConversationScreen(
     var messages by remember(conversation.conversationId) {
         mutableStateOf<List<MessageRecord>>(emptyList())
     }
+    var receipts by remember(conversation.conversationId) {
+        mutableStateOf<List<MessageReceiptRecord>>(emptyList())
+    }
     var mediaByMessage by remember(conversation.conversationId) {
         mutableStateOf<Map<String, MediaAttachmentPreview>>(emptyMap())
     }
@@ -736,11 +741,20 @@ private fun ChatConversationScreen(
     LaunchedEffect(conversation.conversationId) {
         try {
             repository.observeMessages(conversation.conversationId).collect { rows ->
-                messages = rows
+                val activeRows = rows
                     .filter { it.deletedAt == null }
                     .sortedWith(compareBy<MessageRecord> { it.createdAt }.thenBy { it.id })
+                messages = activeRows
                 loading = false
                 error = null
+
+                if (activeRows.any { it.senderId != currentUserId }) {
+                    runCatching {
+                        repository.markConversationDelivered(conversation.conversationId)
+                    }.onFailure {
+                        error = it.message ?: "Unable to update delivery status."
+                    }
+                }
                 runCatching { refreshMediaPreviews() }.onFailure {
                     error = it.message ?: "Unable to load media previews."
                 }
@@ -751,9 +765,31 @@ private fun ChatConversationScreen(
         }
     }
 
+    LaunchedEffect(conversation.conversationId) {
+        try {
+            repository.observeMessageReceipts(conversation.conversationId).collect { rows ->
+                receipts = rows
+            }
+        } catch (exception: Exception) {
+            error = exception.message ?: "Unable to receive message receipt updates."
+        }
+    }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        val latestMessageId = messages.lastOrNull()?.id ?: return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.any { it.key == latestMessageId }
+        }.first { isVisible -> isVisible }
+        runCatching {
+            repository.markConversationRead(conversation.conversationId)
+        }.onFailure {
+            error = it.message ?: "Unable to update read status."
         }
     }
 
@@ -812,7 +848,16 @@ private fun ChatConversationScreen(
                     MessageBubble(
                         message = message,
                         media = mediaByMessage[message.id],
-                        isMine = message.senderId == currentUserId
+                        isMine = message.senderId == currentUserId,
+                        receiptStatus = if (message.senderId == currentUserId) {
+                            receiptStatusLabel(
+                                messageId = message.id,
+                                receipts = receipts,
+                                isGroup = conversation.conversationType == "group"
+                            )
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -895,11 +940,36 @@ private fun ChatConversationScreen(
     }
 }
 
+
+private fun receiptStatusLabel(
+    messageId: String,
+    receipts: List<MessageReceiptRecord>,
+    isGroup: Boolean
+): String {
+    val recipients = receipts.filter { it.messageId == messageId }
+    if (recipients.isEmpty()) return "Sent"
+
+    val total = recipients.size
+    val readCount = recipients.count { it.readAt != null }
+    val deliveredCount = recipients.count { it.deliveredAt != null }
+
+    return when {
+        readCount == total && total > 0 ->
+            if (isGroup) "Read $readCount/$total" else "Read"
+        deliveredCount == total && total > 0 ->
+            if (isGroup) "Delivered $deliveredCount/$total" else "Delivered"
+        deliveredCount > 0 ->
+            if (isGroup) "Delivered $deliveredCount/$total" else "Delivered"
+        else -> "Sent"
+    }
+}
+
 @Composable
 private fun MessageBubble(
     message: MessageRecord,
     media: MediaAttachmentPreview?,
-    isMine: Boolean
+    isMine: Boolean,
+    receiptStatus: String?
 ) {
     val label = when (message.messageType) {
         "image" -> "Image"
@@ -971,12 +1041,25 @@ private fun MessageBubble(
                 } else if (message.messageType == "text") {
                     Text(label, style = MaterialTheme.typography.bodyLarge)
                 }
-                Text(
-                    message.createdAt.substringAfter("T").take(5),
+                Row(
                     modifier = Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        message.createdAt.substringAfter("T").take(5),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    receiptStatus?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (it.startsWith("Read")) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }
