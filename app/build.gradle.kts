@@ -26,19 +26,28 @@ android {
         versionName = "0.1.0"
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabaseKey\"")
-        buildConfigField("boolean", "SUPABASE_CONFIGURED",
-            (supabaseUrl.startsWith("https://") && supabaseKey.isNotBlank()).toString())
+        buildConfigField(
+            "boolean",
+            "SUPABASE_CONFIGURED",
+            (supabaseUrl.startsWith("https://") && supabaseKey.isNotBlank()).toString()
+        )
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    // Compose 1.10 line remains compatible with AGP 8.13.x and compileSdk 36.
+    implementation(platform("androidx.compose:compose-bom:2026.01.01"))
     implementation("androidx.activity:activity-compose:1.12.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
