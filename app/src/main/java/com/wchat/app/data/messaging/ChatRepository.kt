@@ -14,6 +14,7 @@ import io.ktor.http.ContentType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.time.Duration.Companion.hours
 
 @Serializable
 data class ConversationSummary(
@@ -52,6 +53,21 @@ data class MessageRecord(
     @SerialName("deleted_at") val deletedAt: String? = null
 )
 
+@Serializable
+data class MediaAttachmentRecord(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("storage_path") val storagePath: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("size_bytes") val sizeBytes: Long
+)
+
+data class MediaAttachmentPreview(
+    val storagePath: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val signedUrl: String
+)
+
 
 @Serializable
 private data class ProfileUpdate(
@@ -83,6 +99,22 @@ private data class DirectConversationParams(
 private data class CreateGroupParams(
     @SerialName("p_title") val title: String,
     @SerialName("p_member_ids") val memberIds: List<String>
+)
+
+@Serializable
+private data class CreateMediaMessageParams(
+    @SerialName("p_message_id") val messageId: String,
+    @SerialName("p_conversation_id") val conversationId: String,
+    @SerialName("p_message_type") val messageType: String,
+    @SerialName("p_body") val body: String,
+    @SerialName("p_storage_path") val storagePath: String,
+    @SerialName("p_mime_type") val mimeType: String,
+    @SerialName("p_size_bytes") val sizeBytes: Long
+)
+
+@Serializable
+private data class ConversationAttachmentsParams(
+    @SerialName("p_conversation_id") val conversationId: String
 )
 
 class ChatRepository(private val client: SupabaseClient) {
@@ -225,4 +257,77 @@ class ChatRepository(private val client: SupabaseClient) {
         )
         client.from("messages").insert(message)
     }
+
+    suspend fun sendMediaMessage(
+        conversationId: String,
+        messageType: String,
+        bytes: ByteArray,
+        mimeType: String,
+        caption: String = ""
+    ) {
+        val senderId = currentUserId() ?: error("Your session has expired. Sign in again.")
+        require(messageType == "image" || messageType == "video") {
+            "Only image and video messages are supported."
+        }
+        require(bytes.isNotEmpty() && bytes.size <= 50 * 1024 * 1024) {
+            "Media must be between 1 byte and 50 MB."
+        }
+        val allowedMimeTypes = if (messageType == "image") {
+            setOf("image/jpeg", "image/png", "image/webp", "image/gif")
+        } else {
+            setOf("video/mp4", "video/webm")
+        }
+        val normalizedMimeType = mimeType.lowercase().substringBefore(";").trim()
+        require(normalizedMimeType in allowedMimeTypes) {
+            if (messageType == "image") "Choose a JPG, PNG, WebP or GIF image."
+            else "Choose an MP4 or WebM video."
+        }
+
+        val extension = when (normalizedMimeType) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "video/mp4" -> "mp4"
+            else -> "webm"
+        }
+        val messageId = java.util.UUID.randomUUID().toString()
+        val storagePath = "$conversationId/$senderId/$messageId.$extension"
+        val bucket = client.storage.from("chat-media")
+
+        bucket.upload(storagePath, bytes) {
+            upsert = false
+            contentType = ContentType.parse(normalizedMimeType)
+        }
+
+        try {
+            client.postgrest.rpc(
+                "create_media_message",
+                CreateMediaMessageParams(
+                    messageId = messageId,
+                    conversationId = conversationId,
+                    messageType = messageType,
+                    body = caption.trim(),
+                    storagePath = storagePath,
+                    mimeType = normalizedMimeType,
+                    sizeBytes = bytes.size.toLong()
+                )
+            ).decodeAs<String>()
+        } catch (exception: Exception) {
+            runCatching { bucket.delete(storagePath) }
+            throw exception
+        }
+    }
+
+    suspend fun loadConversationAttachments(conversationId: String): List<MediaAttachmentRecord> =
+        client.postgrest.rpc(
+            "list_conversation_attachments",
+            ConversationAttachmentsParams(conversationId)
+        ).decodeList<MediaAttachmentRecord>()
+
+    suspend fun createMediaSignedUrl(storagePath: String): String =
+        client.storage.from("chat-media").createSignedUrl(
+            path = storagePath,
+            expiresIn = 1.hours
+        )
 }
