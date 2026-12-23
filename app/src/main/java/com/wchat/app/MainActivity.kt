@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
 import com.wchat.app.core.config.SupabaseClientProvider
 import com.wchat.app.data.auth.AuthRepository
 import com.wchat.app.presentation.auth.AuthScreen
@@ -40,35 +39,35 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WChatRoot() {
     val supabase = remember { SupabaseClientProvider.create() }
-    val repository = remember(supabase) { AuthRepository(supabase) }
+    val authRepository = remember(supabase) { AuthRepository(supabase) }
     val scope = rememberCoroutineScope()
     var sessionStatus by remember {
         mutableStateOf<SessionStatus>(SessionStatus.Initializing)
     }
 
-    // Wait for Supabase to restore/refresh the persisted session before choosing a screen.
-    // This prevents a returning user from briefly or permanently seeing the sign-in screen.
     LaunchedEffect(supabase) {
-        supabase.auth.sessionStatus.collect { status ->
-            sessionStatus = status
-        }
+        supabase.auth.sessionStatus.collect { status -> sessionStatus = status }
     }
 
-    when (sessionStatus) {
+    when (val status = sessionStatus) {
         SessionStatus.Initializing -> SessionLoadingScreen()
         is SessionStatus.Authenticated -> {
-            HomeScreen(
-                onSignOut = {
-                    scope.launch {
-                        // Let sessionStatus drive navigation only after sign-out succeeds.
-                        runCatching { repository.signOut() }
+            val userId = supabase.auth.currentSessionOrNull()?.user?.id
+            if (userId != null) {
+                HomeScreen(
+                    supabase = supabase,
+                    currentUserId = userId,
+                    onSignOut = {
+                        scope.launch { runCatching { authRepository.signOut() } }
                     }
-                }
-            )
+                )
+            } else {
+                SessionLoadingScreen()
+            }
         }
-        is SessionStatus.NotAuthenticated -> AuthScreen(repository = repository)
+        is SessionStatus.NotAuthenticated -> AuthScreen(repository = authRepository)
         is SessionStatus.RefreshFailure -> AuthScreen(
-            repository = repository,
+            repository = authRepository,
             initialNotice = "Your session could not be refreshed. Please sign in again."
         )
     }

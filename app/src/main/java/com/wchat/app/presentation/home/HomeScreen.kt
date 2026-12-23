@@ -1,38 +1,562 @@
 package com.wchat.app.presentation.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wchat.app.data.messaging.ChatRepository
+import com.wchat.app.data.messaging.ConversationSummary
+import com.wchat.app.data.messaging.MessageRecord
+import com.wchat.app.data.messaging.ProfileResult
+import io.github.jan.supabase.SupabaseClient
+import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(onSignOut: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("W Chat", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                TextButton(onClick = onSignOut) { Text("Sign out") }
+fun HomeScreen(
+    supabase: SupabaseClient,
+    currentUserId: String,
+    onSignOut: () -> Unit
+) {
+    val repository = remember(supabase) { ChatRepository(supabase) }
+    val scope = rememberCoroutineScope()
+    var conversations by remember { mutableStateOf<List<ConversationSummary>>(emptyList()) }
+    var selectedConversation by remember { mutableStateOf<ConversationSummary?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var showUserSearch by remember { mutableStateOf(false) }
+
+    suspend fun refreshInbox() {
+        refreshing = true
+        error = null
+        try {
+            conversations = repository.loadInbox()
+        } catch (exception: Exception) {
+            error = exception.message ?: "Unable to load conversations."
+        } finally {
+            loading = false
+            refreshing = false
+        }
+    }
+
+    if (selectedConversation != null) {
+        ChatConversationScreen(
+            repository = repository,
+            conversation = selectedConversation!!,
+            currentUserId = currentUserId,
+            onBack = {
+                selectedConversation = null
+                scope.launch { refreshInbox() }
             }
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(8.dp))
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    "W Chat",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Your conversations",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onSignOut) { Text("Sign out") }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { showUserSearch = true },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("New chat")
+            }
+            OutlinedButton(
+                onClick = { scope.launch { refreshInbox() } },
+                enabled = !refreshing
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Refresh")
+                }
+            }
+        }
+
+        error?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        when {
+            loading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+
+            conversations.isEmpty() -> EmptyConversationsState(
+                onFindPeople = { showUserSearch = true }
+            )
+
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(conversations, key = { it.conversationId }) { conversation ->
+                    ConversationRow(
+                        conversation = conversation,
+                        currentUserId = currentUserId,
+                        onClick = { selectedConversation = conversation }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showUserSearch) {
+        UserSearchDialog(
+            repository = repository,
+            onDismiss = { showUserSearch = false },
+            onSelectUser = { profile ->
+                scope.launch {
+                    error = null
+                    try {
+                        val conversationId = repository.createDirectConversation(profile.id)
+                        conversations = repository.loadInbox()
+                        selectedConversation = conversations.firstOrNull {
+                            it.conversationId == conversationId
+                        }
+                        if (selectedConversation == null) {
+                            error = "The conversation was created, but could not be loaded. Refresh and try again."
+                        }
+                        showUserSearch = false
+                    } catch (exception: Exception) {
+                        error = exception.message ?: "Unable to start this conversation."
+                    }
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(repository) {
+        refreshInbox()
+    }
+}
+
+@Composable
+private fun EmptyConversationsState(onFindPeople: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "No conversations yet",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "Search for someone by username to start a real conversation.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = onFindPeople) { Text("Find people") }
+        }
+    }
+}
+
+@Composable
+private fun ConversationRow(
+    conversation: ConversationSummary,
+    currentUserId: String,
+    onClick: () -> Unit
+) {
+    val isGroup = conversation.conversationType == "group"
+    val title = if (isGroup) {
+        conversation.title ?: "Group"
+    } else {
+        conversation.otherDisplayName ?: conversation.otherUsername ?: "Conversation"
+    }
+    val preview = when (conversation.lastMessageType) {
+        "image" -> "Image"
+        "video" -> "Video"
+        else -> conversation.lastMessageBody ?: "No messages yet"
+    }
+    val shownPreview = if (
+        conversation.lastMessageSenderId == currentUserId && conversation.lastMessageBody != null
+    ) "You: $preview" else preview
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            modifier = Modifier.size(50.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    title.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    conversation.lastMessageCreatedAt?.substringAfter("T")?.take(5).orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                shownPreview,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!isGroup && conversation.otherUsername != null) {
+                Text(
+                    "@${conversation.otherUsername}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+}
+
+@Composable
+private fun UserSearchDialog(
+    repository: ChatRepository,
+    onDismiss: () -> Unit,
+    onSelectUser: (ProfileResult) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf<List<ProfileResult>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var searched by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Find people") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; error = null },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Username") },
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = !searching && query.trim().length >= 2,
+                        onClick = {
+                            scope.launch {
+                                searching = true
+                                error = null
+                                searched = true
+                                try {
+                                    users = repository.searchUsers(query)
+                                } catch (exception: Exception) {
+                                    error = exception.message ?: "Search failed."
+                                    users = emptyList()
+                                } finally {
+                                    searching = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Search")
+                    }
+                }
+                if (searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (searched && !searching && users.isEmpty() && error == null) {
                     Text(
-                        "Your chats will appear here when you start a conversation.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        "No matching users found.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(users, key = { it.id }) { user ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectUser(user) }
+                                .padding(vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(38.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(user.displayName.take(1).uppercase())
+                                }
+                            }
+                            Column {
+                                Text(user.displayName, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "@${user.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun ChatConversationScreen(
+    repository: ChatRepository,
+    conversation: ConversationSummary,
+    currentUserId: String,
+    onBack: () -> Unit
+) {
+    var messages by remember(conversation.conversationId) {
+        mutableStateOf<List<MessageRecord>>(emptyList())
+    }
+    var draft by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val title = if (conversation.conversationType == "group") {
+        conversation.title ?: "Group"
+    } else {
+        conversation.otherDisplayName ?: conversation.otherUsername ?: "Conversation"
+    }
+
+    LaunchedEffect(conversation.conversationId) {
+        try {
+            repository.observeMessages(conversation.conversationId).collect { rows ->
+                messages = rows
+                    .filter { it.deletedAt == null }
+                    .sortedWith(compareBy<MessageRecord> { it.createdAt }.thenBy { it.id })
+                loading = false
+                error = null
+            }
+        } catch (exception: Exception) {
+            error = exception.message ?: "Unable to connect to this conversation."
+            loading = false
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text("Back") }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
+                if (conversation.conversationType == "direct" && conversation.otherUsername != null) {
+                    Text(
+                        "@${conversation.otherUsername}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        error?.let {
+            Text(
+                it,
+                modifier = Modifier.padding(12.dp),
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        if (loading) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (messages.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    "No messages yet. Say hello.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(messages, key = { it.id }) { message ->
+                    MessageBubble(message = message, isMine = message.senderId == currentUserId)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it; error = null },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Message") },
+                maxLines = 4,
+                enabled = !sending
+            )
+            Button(
+                enabled = draft.isNotBlank() && !sending,
+                onClick = {
+                    val textToSend = draft.trim()
+                    if (textToSend.isNotEmpty()) {
+                        scope.launch {
+                            sending = true
+                            error = null
+                            try {
+                                repository.sendTextMessage(conversation.conversationId, textToSend)
+                                draft = ""
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "Message could not be sent."
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.height(56.dp)
+            ) {
+                if (sending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text("Send")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: MessageRecord, isMine: Boolean) {
+    val label = when (message.messageType) {
+        "image" -> "Image attachment"
+        "video" -> "Video attachment"
+        else -> message.body.orEmpty()
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 320.dp),
+            shape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isMine) 18.dp else 5.dp,
+                bottomEnd = if (isMine) 5.dp else 18.dp
+            ),
+            color = if (isMine) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    message.createdAt.substringAfter("T").take(5),
+                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
