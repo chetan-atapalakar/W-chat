@@ -18,6 +18,7 @@ import com.wchat.app.data.messaging.ChatRepository
 import com.wchat.app.data.messaging.ConversationSummary
 import com.wchat.app.data.messaging.MessageRecord
 import com.wchat.app.data.messaging.ProfileResult
+import com.wchat.app.presentation.profile.ProfileScreen
 import io.github.jan.supabase.SupabaseClient
 import kotlinx.coroutines.launch
 
@@ -36,6 +37,7 @@ fun HomeScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var showUserSearch by remember { mutableStateOf(false) }
     var showGroupCreation by remember { mutableStateOf(false) }
+    var showProfile by remember { mutableStateOf(false) }
 
     suspend fun refreshInbox() {
         refreshing = true
@@ -48,6 +50,15 @@ fun HomeScreen(
             loading = false
             refreshing = false
         }
+    }
+
+    if (showProfile) {
+        ProfileScreen(
+            repository = repository,
+            currentUserId = currentUserId,
+            onBack = { showProfile = false }
+        )
+        return
     }
 
     if (selectedConversation != null) {
@@ -86,7 +97,10 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onSignOut) { Text("Sign out") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { showProfile = true }) { Text("Profile") }
+                TextButton(onClick = onSignOut) { Text("Sign out") }
+            }
         }
 
         Spacer(Modifier.height(18.dp))
