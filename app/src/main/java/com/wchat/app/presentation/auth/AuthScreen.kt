@@ -15,13 +15,16 @@ import com.wchat.app.data.auth.AuthRepository
 import kotlinx.coroutines.launch
 
 @Composable
-fun AuthScreen(repository: AuthRepository, onAuthenticated: () -> Unit) {
+fun AuthScreen(
+    repository: AuthRepository,
+    initialNotice: String? = null
+) {
     var signUpMode by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var notice by remember(initialNotice) { mutableStateOf(initialNotice) }
     val scope = rememberCoroutineScope()
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -84,11 +87,11 @@ fun AuthScreen(repository: AuthRepository, onAuthenticated: () -> Unit) {
                             try {
                                 if (signUpMode) {
                                     repository.signUp(email.trim(), password)
-                                    notice = "Account created. Check your email if confirmation is enabled, then sign in."
+                                    notice = "Account created. Check your email if confirmation is enabled."
                                     signUpMode = false
                                 } else {
                                     repository.signIn(email.trim(), password)
-                                    onAuthenticated()
+                                    // Navigation is driven by Supabase sessionStatus in MainActivity.
                                 }
                             } catch (exception: Exception) {
                                 error = exception.message ?: "Unable to complete the request."
