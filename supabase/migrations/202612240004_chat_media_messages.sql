@@ -5,6 +5,17 @@
 create index if not exists attachments_message_id_idx
     on public.attachments (message_id);
 
+-- Re-scope chat-media uploads to the authenticated sender's own folder.
+-- The first path segment is the conversation UUID; the second is the sender UUID.
+drop policy if exists "Conversation members can upload media" on storage.objects;
+create policy "Conversation members can upload media"
+on storage.objects for insert to authenticated
+with check (
+    bucket_id = 'chat-media'
+    and public.is_conversation_member(split_part(name, '/', 1)::uuid)
+    and split_part(name, '/', 2) = auth.uid()::text
+);
+
 create or replace function public.create_media_message(
     p_message_id uuid,
     p_conversation_id uuid,
