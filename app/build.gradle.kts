@@ -13,7 +13,7 @@ if (localPropertiesFile.exists()) {
     localPropertiesFile.inputStream().use { localProperties.load(it) }
 }
 fun buildConfigString(value: String): String =
-    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
 
 val supabaseUrl = localProperties.getProperty("SUPABASE_URL", "")
 val supabaseKey = localProperties.getProperty("SUPABASE_PUBLISHABLE_KEY", "")
