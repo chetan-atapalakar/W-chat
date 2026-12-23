@@ -32,6 +32,7 @@ import com.wchat.app.data.messaging.ProfileResult
 import com.wchat.app.presentation.profile.ProfileScreen
 import io.github.jan.supabase.SupabaseClient
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -636,9 +637,9 @@ private suspend fun readSelectedMedia(
         else "Choose an MP4 or WebM video."
     }
 
-    val input = context.contentResolver.openInputStream(uri)
-        ?: throw IllegalStateException("Unable to open the selected media.")
     val bytes = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Unable to open the selected media.")
         input.use { stream ->
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
