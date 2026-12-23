@@ -35,6 +35,7 @@ fun HomeScreen(
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showUserSearch by remember { mutableStateOf(false) }
+    var showGroupCreation by remember { mutableStateOf(false) }
 
     suspend fun refreshInbox() {
         refreshing = true
@@ -98,6 +99,14 @@ fun HomeScreen(
                 Text("New chat")
             }
             OutlinedButton(
+                onClick = { showGroupCreation = true },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("New group")
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            TextButton(
                 onClick = { scope.launch { refreshInbox() } },
                 enabled = !refreshing
             ) {
@@ -107,7 +116,7 @@ fun HomeScreen(
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Refresh")
+                    Text("Refresh inbox")
                 }
             }
         }
@@ -167,6 +176,28 @@ fun HomeScreen(
                         error = exception.message ?: "Unable to start this conversation."
                     }
                 }
+            }
+        )
+    }
+
+    if (showGroupCreation) {
+        GroupCreationDialog(
+            repository = repository,
+            onDismiss = { showGroupCreation = false },
+            onCreateGroup = { title, memberIds ->
+                val conversationId = repository.createGroup(title, memberIds)
+                val updatedInbox = repository.loadInbox()
+                conversations = updatedInbox
+                val createdGroup = updatedInbox.firstOrNull {
+                    it.conversationId == conversationId
+                }
+                if (createdGroup == null) {
+                    throw IllegalStateException(
+                        "The group was created, but could not be loaded. Refresh the inbox."
+                    )
+                }
+                selectedConversation = createdGroup
+                showGroupCreation = false
             }
         )
     }
@@ -373,6 +404,187 @@ private fun UserSearchDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun GroupCreationDialog(
+    repository: ChatRepository,
+    onDismiss: () -> Unit,
+    onCreateGroup: suspend (String, List<String>) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var users by remember { mutableStateOf<List<ProfileResult>>(emptyList()) }
+    var knownUsers by remember { mutableStateOf<Map<String, ProfileResult>>(emptyMap()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var searching by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!creating) onDismiss() },
+        title = { Text("Create a group") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it.take(80)
+                        error = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Group name") },
+                    singleLine = true
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; error = null },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Find members") },
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = !searching && query.trim().length >= 2,
+                        onClick = {
+                            scope.launch {
+                                searching = true
+                                error = null
+                                searched = true
+                                try {
+                                    val results = repository.searchUsers(query)
+                                    users = results
+                                    knownUsers = knownUsers + results.associateBy { it.id }
+                                } catch (exception: Exception) {
+                                    error = exception.message ?: "Member search failed."
+                                    users = emptyList()
+                                } finally {
+                                    searching = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Search")
+                    }
+                }
+                if (selectedIds.isNotEmpty()) {
+                    Text(
+                        "${selectedIds.size} member(s) selected",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (searched && !searching && users.isEmpty() && error == null) {
+                    Text(
+                        "No matching users found.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 250.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(users, key = { it.id }) { user ->
+                        val checked = user.id in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedIds = if (checked) {
+                                        selectedIds - user.id
+                                    } else {
+                                        selectedIds + user.id
+                                    }
+                                }
+                                .padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { selected ->
+                                    selectedIds = if (selected) {
+                                        selectedIds + user.id
+                                    } else {
+                                        selectedIds - user.id
+                                    }
+                                }
+                            )
+                            Surface(
+                                modifier = Modifier.size(38.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(user.displayName.take(1).uppercase())
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(user.displayName, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "@${user.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                if (knownUsers.isNotEmpty() && selectedIds.isNotEmpty()) {
+                    Text(
+                        "Members can be selected from more than one search.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = title.trim().isNotEmpty() &&
+                    title.trim().length <= 80 &&
+                    selectedIds.isNotEmpty() &&
+                    !creating,
+                onClick = {
+                    scope.launch {
+                        creating = true
+                        error = null
+                        try {
+                            onCreateGroup(title.trim(), selectedIds.toList())
+                        } catch (exception: Exception) {
+                            error = exception.message ?: "Unable to create this group."
+                        } finally {
+                            creating = false
+                        }
+                    }
+                }
+            ) {
+                if (creating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Create group")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !creating) {
+                Text("Cancel")
+            }
         }
     )
 }
