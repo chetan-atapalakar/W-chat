@@ -79,3 +79,19 @@ When Supabase configuration is missing, the app displays a setup screen. When Fi
 ## Security
 
 The Android app contains only the Supabase publishable key and Firebase public client configuration. Database access is enforced by RLS and security-definer RPCs. Device tokens are private and writable only through authenticated functions. Chat media remains in a non-public Storage bucket.
+
+
+## Configure Google sign-in
+
+W Chat includes a native Android Google OAuth button using the Supabase Kotlin Auth SDK and the existing `wchat://auth-callback` deep link.
+
+Before using it:
+
+1. In Google Cloud Console, configure the OAuth consent screen / Google Auth Platform branding and audience.
+2. Create an OAuth client ID with application type **Web application**.
+3. In the Google OAuth client, add the Supabase callback URL shown on Supabase Dashboard → Authentication → Sign In / Providers → Google as an authorized redirect URI.
+4. In Supabase Dashboard → Authentication → Sign In / Providers → Google, enable Google and enter the Web client ID and client secret.
+5. In Supabase Dashboard → Authentication → URL Configuration → Redirect URLs, ensure `wchat://auth-callback` is allowed.
+6. Save provider settings, install a fresh W Chat build, and test Google sign-in.
+
+The Google OAuth client secret belongs only in Supabase provider settings. Never add it to Android BuildConfig, local.properties, GitHub Actions secrets used by the Android build, or the APK. The app starts the browser-based OAuth flow with `signInWith(Google)`; the existing Android deep-link handler receives the callback.

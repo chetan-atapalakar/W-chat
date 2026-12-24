@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +44,40 @@ fun AuthScreen(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        notice = null
+                        try {
+                            repository.signInWithGoogle()
+                        } catch (exception: Exception) {
+                            error = exception.message
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Google sign-in could not be started. Check that Google is enabled in Supabase."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            ) {
+                Text("G", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Text("Continue with Google", fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "OR CONTINUE WITH EMAIL",
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(18.dp))
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it; error = null; notice = null },
