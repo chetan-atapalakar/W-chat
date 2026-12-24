@@ -757,6 +757,21 @@ private fun ChatConversationScreen(
     }
 
     LaunchedEffect(conversation.conversationId) {
+        // Load durable history first so the chat never depends on a Realtime
+        // subscription emitting its initial snapshot before leaving the spinner.
+        try {
+            messages = repository.loadMessages(conversation.conversationId)
+                .filter { it.deletedAt == null }
+                .sortedWith(compareBy<MessageRecord> { it.createdAt }.thenBy { it.id })
+            loading = false
+            runCatching { refreshMediaPreviews() }.onFailure {
+                error = it.message ?: "Unable to load media previews."
+            }
+        } catch (exception: Exception) {
+            loading = false
+            error = exception.message ?: "Unable to load message history."
+        }
+
         try {
             repository.observeMessages(conversation.conversationId).collect { rows ->
                 val activeRows = rows
@@ -764,7 +779,6 @@ private fun ChatConversationScreen(
                     .sortedWith(compareBy<MessageRecord> { it.createdAt }.thenBy { it.id })
                 messages = activeRows
                 loading = false
-                error = null
 
                 if (activeRows.any { it.senderId != currentUserId }) {
                     runCatching {
@@ -778,8 +792,8 @@ private fun ChatConversationScreen(
                 }
             }
         } catch (exception: Exception) {
-            error = exception.message ?: "Unable to connect to this conversation."
             loading = false
+            error = exception.message ?: "Live updates disconnected. You can still view loaded messages."
         }
     }
 
